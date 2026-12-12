@@ -1,6 +1,6 @@
 <%= form_with url: rodauth.login_path,
   method: :post,
-  data: { turbo: false, controller: "password-visibility" },
+  data: { turbo: false, controller: ("password-visibility" unless rodauth.skip_password_field_on_login?) },
   class: "space-y-4" do |form| %>
   <div>
     <%= form.label "login", rodauth.login_label, class: "pu-label" %>
