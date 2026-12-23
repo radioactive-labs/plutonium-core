@@ -79,7 +79,7 @@ class Plutonium::UI::Form::Components::SecureAssociationTest < Minitest::Test
     # `choices` is capped at choice_limit; this validates against the full
     # scoped relation, which is the typeahead-correct behavior.
     relation = User.where(id: in_scope.id)
-    component = build_normalize_component(klass: User, relation: relation)
+    component = build_normalize_component(relation: relation)
 
     sgid_str = in_scope.to_signed_global_id.to_s
     result = component.send(:normalize_simple_input, sgid_str)
@@ -90,7 +90,7 @@ class Plutonium::UI::Form::Components::SecureAssociationTest < Minitest::Test
     in_scope = User.create!(email: "in-#{SecureRandom.hex(4)}@example.com", password: "password123")
     out_of_scope = User.create!(email: "out-#{SecureRandom.hex(4)}@example.com", password: "password123")
     relation = User.where(id: in_scope.id)
-    component = build_normalize_component(klass: User, relation: relation)
+    component = build_normalize_component(relation: relation)
 
     assert_nil component.send(:normalize_simple_input, out_of_scope.to_signed_global_id.to_s)
   end
@@ -98,16 +98,111 @@ class Plutonium::UI::Form::Components::SecureAssociationTest < Minitest::Test
   # Keeping the value the field already holds is not a new grant, so it
   # survives a save even when the viewer's scope no longer reaches it.
   def test_normalize_simple_input_accepts_the_current_record_outside_the_scope
-    in_scope = User.create!(email: "in-#{SecureRandom.hex(4)}@example.com", password: "password123")
-    current = User.create!(email: "cur-#{SecureRandom.hex(4)}@example.com", password: "password123")
-    component = build_normalize_component(klass: User, relation: User.where(id: in_scope.id), current:)
+    in_scope = create_user!("in")
+    current = create_user!("cur")
+    sink = KitchenSink.create!(name: "held", organization: create_organization!, user: current)
+    component = build_normalize_component(relation: User.where(id: in_scope.id), object: sink)
 
     assert_equal current.to_signed_global_id, component.send(:normalize_simple_input, current.to_signed_global_id.to_s)
   end
 
+  # The controller pre-assigns submitted attributes onto the record it
+  # extracts with, so condition procs see them. A submitted foreign key is
+  # not a value the record holds.
+  def test_normalize_simple_input_rejects_a_record_assigned_through_its_foreign_key
+    in_scope = create_user!("in")
+    forged = create_user!("forged")
+    sink = KitchenSink.new(user_id: forged.id)
+    component = build_normalize_component(relation: User.where(id: in_scope.id), object: sink)
+
+    assert_nil component.send(:normalize_simple_input, forged.to_signed_global_id.to_s)
+  end
+
+  def test_normalize_simple_input_rejects_a_record_assigned_through_its_sgid_writer
+    in_scope = create_user!("in")
+    forged = create_user!("forged")
+    sink = KitchenSink.new(user_sgid: forged.to_signed_global_id.to_s)
+    component = build_normalize_component(relation: User.where(id: in_scope.id), object: sink)
+
+    assert_nil component.send(:normalize_simple_input, forged.to_signed_global_id.to_s)
+  end
+
+  # On a stored record the in-memory foreign key may differ from the stored
+  # one: the stored record is still held, the assigned one is not.
+  def test_normalize_simple_input_holds_the_stored_record_not_the_assigned_one
+    in_scope = create_user!("in")
+    stored = create_user!("stored")
+    forged = create_user!("forged")
+    sink = KitchenSink.create!(name: "held", organization: create_organization!, user: stored)
+    sink.user_id = forged.id
+    component = build_normalize_component(relation: User.where(id: in_scope.id), object: sink)
+
+    assert_nil component.send(:normalize_simple_input, forged.to_signed_global_id.to_s)
+    assert_equal stored.to_signed_global_id, component.send(:normalize_simple_input, stored.to_signed_global_id.to_s)
+  end
+
+  def test_choices_leave_out_an_assigned_record_outside_the_scope
+    in_scope = create_user!("in")
+    forged = create_user!("forged")
+    sink = KitchenSink.new(user_id: forged.id)
+    component = build_normalize_component(relation: User.where(id: in_scope.id), object: sink)
+
+    assert_equal [in_scope], choice_records(component)
+  end
+
+  def test_choices_keep_the_stored_record_outside_the_scope
+    in_scope = create_user!("in")
+    stored = create_user!("stored")
+    sink = KitchenSink.create!(name: "held", organization: create_organization!, user: stored)
+    component = build_normalize_component(relation: User.where(id: in_scope.id), object: sink)
+
+    assert_equal [in_scope, stored], choice_records(component)
+  end
+
+  # A pick beyond choice_limit (typeahead) is in scope: a re-rendered form
+  # still lists it.
+  def test_choices_keep_an_assigned_record_in_the_scope_beyond_the_limit
+    first = create_user!("first")
+    picked = create_user!("picked")
+    sink = KitchenSink.new(user: picked)
+    component = build_normalize_component(relation: User.where(id: [first.id, picked.id]).order(:id), object: sink)
+    component.instance_variable_set(:@choice_limit, 1)
+
+    assert_equal [first, picked], choice_records(component)
+  end
+
+  # Collections: `<name>_ids=` and `<name>_sgids=` are pre-assigned the same way.
+  def test_normalize_simple_input_rejects_collection_records_assigned_through_ids
+    in_scope = create_organization!
+    forged = create_organization!
+    user = User.new(organization_ids: [forged.id])
+    component = build_collection_component(user, relation: Organization.where(id: in_scope.id))
+
+    assert_nil component.send(:normalize_simple_input, forged.to_signed_global_id.to_s)
+  end
+
+  def test_normalize_simple_input_rejects_collection_records_assigned_through_sgids
+    in_scope = create_organization!
+    forged = create_organization!
+    user = User.new(organization_sgids: [forged.to_signed_global_id.to_s])
+    component = build_collection_component(user, relation: Organization.where(id: in_scope.id))
+
+    assert_nil component.send(:normalize_simple_input, forged.to_signed_global_id.to_s)
+  end
+
+  def test_normalize_simple_input_keeps_stored_collection_records_outside_the_scope
+    in_scope = create_organization!
+    stored = create_organization!
+    user = create_user!("member")
+    user.organizations << stored
+    component = build_collection_component(user.reload, relation: Organization.where(id: in_scope.id))
+
+    assert_equal stored.to_signed_global_id, component.send(:normalize_simple_input, stored.to_signed_global_id.to_s)
+  end
+
   def test_normalize_simple_input_rejects_sgid_for_wrong_class
     org = Organization.create!(name: "org-#{SecureRandom.hex(4)}")
-    component = build_normalize_component(klass: User, relation: User.all)
+    component = build_normalize_component(relation: User.all)
 
     assert_nil component.send(:normalize_simple_input, org.to_signed_global_id.to_s)
   end
@@ -122,16 +217,16 @@ class Plutonium::UI::Form::Components::SecureAssociationTest < Minitest::Test
     sgid = temp_class.new(id: user.id).to_signed_global_id.to_s
     Object.send(:remove_const, :TempRemovedModel)
 
-    component = build_normalize_component(klass: User, relation: User.all)
+    component = build_normalize_component(relation: User.all)
 
     assert_nil component.send(:normalize_simple_input, sgid)
   end
 
   def test_normalize_simple_input_rejects_non_sgid_input
-    component = build_normalize_component(klass: User, relation: User.all)
+    component = build_normalize_component(relation: User.all)
 
+    # A blank clears a singular association: test_a_blank_select_clears_a_singular_association.
     assert_nil component.send(:normalize_simple_input, "not-an-sgid")
-    assert_nil component.send(:normalize_simple_input, "")
     assert_nil component.send(:normalize_simple_input, nil)
   end
 
@@ -140,7 +235,7 @@ class Plutonium::UI::Form::Components::SecureAssociationTest < Minitest::Test
     rejected = User.create!(email: "rej-#{SecureRandom.hex(4)}@example.com", password: "password123")
     permitted_sgid = permitted.to_signed_global_id.to_s
 
-    component = build_normalize_component(klass: User, relation: nil, raw_choices: [permitted_sgid])
+    component = build_normalize_component(relation: nil, raw_choices: [permitted_sgid])
     component.define_singleton_method(:choices) { Struct.new(:values).new([permitted_sgid]) }
 
     assert_equal SignedGlobalID.parse(permitted_sgid), component.send(:normalize_simple_input, permitted_sgid)
@@ -169,18 +264,33 @@ class Plutonium::UI::Form::Components::SecureAssociationTest < Minitest::Test
 
   private
 
-  # Lightweight build for normalize_simple_input tests — only what that
-  # method touches (reflection.klass, choices_from_association, raw_choices).
-  def build_normalize_component(klass:, relation:, raw_choices: nil, current: nil)
-    component = Plutonium::UI::Form::Components::SecureAssociation.allocate
-    component.instance_variable_set(:@skip_authorization, true)
+  # A real `user` field (belongs_to User) on a KitchenSink, with the
+  # association scope stubbed to `relation`.
+  def build_normalize_component(relation:, raw_choices: nil, object: KitchenSink.new)
+    component = Plutonium::UI::Form::Base.new(object).field(:user)
+      .component_for(:belongs_to, skip_authorization: true, add_action: false)
     component.instance_variable_set(:@raw_choices, raw_choices)
-
-    reflection = Struct.new(:klass, :macro, :name).new(klass, :belongs_to, :user)
-    field_stub = Struct.new(:association_reflection, :object).new(reflection, Struct.new(:user).new(current))
-    component.define_singleton_method(:field) { field_stub }
     component.define_singleton_method(:choices_from_association) { |_| relation } if relation
     component
+  end
+
+  def build_collection_component(user, relation:)
+    component = Plutonium::UI::Form::Base.new(user).field(:organizations)
+      .component_for(:has_many, skip_authorization: true, add_action: false)
+    component.define_singleton_method(:choices_from_association) { |_| relation }
+    component
+  end
+
+  def choice_records(component)
+    component.send(:choices).instance_variable_get(:@collection)
+  end
+
+  def create_user!(prefix)
+    User.create!(email: "#{prefix}-#{SecureRandom.hex(4)}@example.com", password: "password123")
+  end
+
+  def create_organization!
+    Organization.create!(name: "org-#{SecureRandom.hex(4)}")
   end
 
   def build_component(registered_resources: [], skip_authorization: false, allowed: true, resource_url: nil, add_action: nil, raw_choices: nil, association_scope: nil)

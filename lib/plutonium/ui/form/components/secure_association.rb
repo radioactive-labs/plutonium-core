@@ -95,15 +95,56 @@ module Plutonium
             @choices ||= begin
               collection = @raw_choices || authorized_relation
               if collection.is_a?(ActiveRecord::Relation)
-                collection = collection.limit(@choice_limit) if @choice_limit
-                collection = (collection.to_a + selected_records).uniq
+                limited = @choice_limit ? collection.limit(@choice_limit) : collection
+                collection = (limited.to_a + kept_records(collection)).uniq
               end
               build_choice_mapper(collection)
             end
           end
 
-          def selected_records
-            @selected_records ||= Array(field.object.public_send(association_reflection.name))
+          # The records the field holds that it may go on holding: those the
+          # record stores, and any other only if `relation` offers it.
+          def kept_records(relation)
+            assigned = current_records - stored_records
+            assigned = assigned.any? ? relation.where(id: assigned.map(&:id)).to_a : []
+            stored_records + assigned
+          end
+
+          def current_records
+            Array(field.object.public_send(association_reflection.name)).select(&:persisted?)
+          end
+
+          # What the record stores, as opposed to what it holds in memory.
+          # Keeping a stored record is not a new grant, even outside the
+          # viewer's scope. A record that is only assigned is not stored: the
+          # controller pre-assigns submitted attributes (a foreign key, a
+          # `<name>_sgid` or `<name>_ids` writer) onto the record it extracts
+          # params with, so condition procs can read them.
+          def stored_records
+            @stored_records ||= begin
+              object = field.object
+              records = if association_reflection.belongs_to?
+                stored_belongs_to(object)
+              elsif object.persisted?
+                object.public_send(association_reflection.name)
+              end
+              Array(records).select(&:persisted?)
+            end
+          end
+
+          # The in-memory target while the keys are as stored, or else the
+          # record the stored keys point at.
+          def stored_belongs_to(object)
+            reflection = association_reflection
+            keys = [reflection.foreign_key.to_s]
+            keys << reflection.foreign_type.to_s if reflection.polymorphic?
+            return object.public_send(reflection.name) if keys.none? { |key| object.attribute_changed?(key) }
+
+            id = object.attribute_in_database(keys.first)
+            return if id.nil?
+
+            klass = reflection.polymorphic? ? object.attribute_in_database(keys.last)&.safe_constantize : reflection.klass
+            klass&.find_by(reflection.association_primary_key(klass) => id)
           end
 
           # Builds the authorized association relation. Shared by `choices`
@@ -185,8 +226,7 @@ module Plutonium
 
             sgid = SignedGlobalID.parse(input_value.presence)
             return nil unless sgid
-            # Keeping what the field already holds is not a new grant.
-            return sgid if selected_records.map(&:to_global_id).include?(sgid)
+            return sgid if stored_records.map(&:to_global_id).include?(sgid)
 
             if @raw_choices
               @signed_global_ids ||= choices.values.map { |choice| SignedGlobalID.parse(choice) }
