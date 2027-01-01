@@ -76,7 +76,7 @@ class Plutonium::UI::FilterFieldTest < ActiveSupport::TestCase
   test "the filter slideover still renders an alias as:" do
     definition = FakeDefinition.new(defined_inputs: {email: {options: {as: :string}}})
 
-    assert_instance_of Phlexi::Form::Components::Input, render_filter_field(build_filter_form, definition, :email)
+    assert_instance_of Plutonium::UI::Form::Components::Input, render_filter_field(build_filter_form, definition, :email)
   end
 
   test "a block-form input renders a component built with its own constructor" do
@@ -94,6 +94,6 @@ class Plutonium::UI::FilterFieldTest < ActiveSupport::TestCase
   test "the inline query form still renders an alias as:" do
     definition = FakeDefinition.new(defined_inputs: {email: {options: {as: :string}}})
 
-    assert_instance_of Phlexi::Form::Components::Input, render_filter_field(build_query_form, definition, :email)
+    assert_instance_of Plutonium::UI::Form::Components::Input, render_filter_field(build_query_form, definition, :email)
   end
 end

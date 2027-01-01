@@ -66,15 +66,15 @@ class Plutonium::UI::Component::ResolvesTagsTest < ActiveSupport::TestCase
   end
 
   test "an alias renders through its tag method" do
-    assert_instance_of Phlexi::Form::Components::Input, form_field.component_for(:string)
+    assert_instance_of Plutonium::UI::Form::Components::Input, form_field.component_for(:string)
   end
 
   test "a string alias renders through its tag method" do
-    assert_instance_of Phlexi::Form::Components::Input, form_field.component_for("string")
+    assert_instance_of Plutonium::UI::Form::Components::Input, form_field.component_for("string")
   end
 
   test "nil infers the tag from the field" do
-    assert_instance_of Phlexi::Form::Components::Input, form_field.component_for(nil)
+    assert_instance_of Plutonium::UI::Form::Components::Input, form_field.component_for(nil)
   end
 
   test "attributes reach an alias tag" do
@@ -134,7 +134,7 @@ class Plutonium::UI::Component::ResolvesTagsTest < ActiveSupport::TestCase
   # `field :x, as:` applies to every surface, so an alias only one surface
   # defines must not crash the others; they render what they would infer.
   test "a display-only alias falls back to the inferred input" do
-    assert_instance_of Phlexi::Form::Components::Input, form_field.component_for(:badge)
+    assert_instance_of Plutonium::UI::Form::Components::Input, form_field.component_for(:badge)
   end
 
   test "an alias no surface defines still raises" do
