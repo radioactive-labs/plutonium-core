@@ -16,7 +16,7 @@ module Plutonium
         #   input :price, as: :currency               # → configured/i18n default unit
         #   input :price, as: :currency, unit: "£"
         #   input :price, as: :currency, unit: false  # no prefix
-        class Currency < Phlexi::Form::Components::Input
+        class Currency < Input
           def view_template
             return super if @unit_prefix.blank?
 

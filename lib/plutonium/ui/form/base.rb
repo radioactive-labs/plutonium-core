@@ -33,6 +33,12 @@ module Plutonium
             super
           end
 
+          # Every plain input (string, number, hidden, ...) renders through here.
+          # See {Components::Input}.
+          def input_tag(theme: :input, **, &)
+            create_component(Components::Input, theme, **, &)
+          end
+
           def textarea_tag(**attributes, &)
             attributes[:data_controller] = tokens(attributes[:data_controller], "textarea-autogrow")
             super
